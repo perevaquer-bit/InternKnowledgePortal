@@ -1,0 +1,256 @@
+@page "/articles/new"
+@page "/articles/{Id:guid}/edit"
+@using Microsoft.EntityFrameworkCore
+@using InternKnowledgePortal.Entities
+@inject AuthStateService Auth
+@inject InternKnowledgePortal.Data.AppDbContext Db
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<PageTitle>@(isEdit ? "Edit Article" : "New Article") — Knowledge Portal</PageTitle>
+
+<a href="@(isEdit ? $"/articles/{Id}" : "/")" class="back-link">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+    @(isEdit ? "Back to Article" : "Back to Articles")
+</a>
+
+<div style="max-width: 800px;">
+    <h1 class="headline-md mb-lg">@(isEdit ? "Edit Article" : "New Article")</h1>
+
+    @if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <div class="alert alert-error">@errorMessage</div>
+    }
+
+    <div class="form-group">
+        <label class="form-label">Title</label>
+        <input class="form-input" @bind="title" placeholder="Enter article title" maxlength="50" />
+    </div>
+
+    <div class="form-group">
+        <label class="form-label">Category</label>
+        <select class="form-select" @bind="selectedCategory">
+            <option value="">-- Select Category --</option>
+            @foreach (var cat in availableCategories)
+            {
+                <option value="@cat.Name">@cat.Name</option>
+            }
+        </select>
+    </div>
+
+    <div class="form-group">
+        <label class="form-label">Tags (Select all that apply)</label>
+        <div class="flex gap-sm flex-wrap" style="margin-top: 5px;">
+            @foreach (var tag in availableTags)
+            {
+                <label class="flex items-center gap-xs cursor-pointer" style="margin-right: 15px; user-select: none;">
+                    <input type="checkbox" checked="@selectedTags.Contains(tag.Name)" @onchange="(e) => ToggleTag(tag.Name, e.Value)" />
+                    <span style="font-size: 14px;">@tag.Name</span>
+                </label>
+            }
+        </div>
+    </div>
+
+    <div class="form-group">
+        <label class="form-label">Content</label>
+        <div class="editor-wrapper">
+            <div id="quill-editor"></div>
+        </div>
+    </div>
+
+    <div class="flex gap-sm" style="margin-top: 20px;">
+        <button class="btn btn-primary" @onclick="HandleSave" disabled="@isSaving">
+            @(isSaving ? "Saving..." : (isEdit ? "Update Article" : "Publish Article"))
+        </button>
+        <a href="@(isEdit ? $"/articles/{Id}" : "/")" class="btn btn-secondary">Cancel</a>
+    </div>
+</div>
+
+@code {
+    [Parameter] public Guid? Id { get; set; }
+
+    private string title = "";
+    private string? errorMessage;
+    private bool isSaving;
+    private bool isEdit => Id.HasValue;
+
+    private List<CategoryEntity> availableCategories = new();
+    private List<TagEntity> availableTags = new();
+    private string selectedCategory = "";
+    private List<string> selectedTags = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Auth.IsAuthenticated || !Auth.CanWrite)
+        {
+            Nav.NavigateTo("/login");
+            return;
+        }
+
+        availableCategories = await Db.Categories.OrderBy(c => c.Name).ToListAsync();
+        availableTags = await Db.Tags.OrderBy(t => t.Name).ToListAsync();
+
+        if (isEdit)
+        {
+            var article = await Db.Articles
+                .Include(a => a.ArticleCategories).ThenInclude(ac => ac.Category)
+                .Include(a => a.ArticleTags).ThenInclude(at => at.Tag)
+                .FirstOrDefaultAsync(a => a.Id == Id);
+
+            if (article != null)
+            {
+                title = article.Title;
+                selectedCategory = article.ArticleCategories.FirstOrDefault()?.Category.Name ?? "";
+                selectedTags = article.ArticleTags.Select(at => at.Tag.Name).ToList();
+            }
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await JS.InvokeVoidAsync("quillInterop.init", "quill-editor");
+
+            if (isEdit)
+            {
+                var article = await Db.Articles.FirstOrDefaultAsync(a => a.Id == Id);
+                if (article != null)
+                {
+                    await JS.InvokeVoidAsync("quillInterop.setContent", "quill-editor", article.Content);
+                }
+            }
+        }
+    }
+
+    private void ToggleTag(string tagName, object? checkedValue)
+    {
+        bool isChecked = checkedValue is bool b && b;
+        if (isChecked)
+        {
+            if (!selectedTags.Contains(tagName))
+                selectedTags.Add(tagName);
+        }
+        else
+        {
+            selectedTags.Remove(tagName);
+        }
+    }
+
+    private async Task HandleSave()
+    {
+        isSaving = true;
+        errorMessage = null;
+
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            errorMessage = "Title is required.";
+            isSaving = false;
+            return;
+        }
+
+        var content = await JS.InvokeAsync<string>("quillInterop.getContent", "quill-editor");
+
+        if (string.IsNullOrWhiteSpace(content) || content == "<p><br></p>")
+        {
+            errorMessage = "Content is required.";
+            isSaving = false;
+            return;
+        }
+
+        if (isEdit)
+        {
+            var article = await Db.Articles
+                .Include(a => a.ArticleCategories)
+                .Include(a => a.ArticleTags)
+                .FirstOrDefaultAsync(a => a.Id == Id);
+
+            if (article != null)
+            {
+                article.Title = title;
+                article.Content = content;
+                article.LastUpdated = DateTime.UtcNow;
+
+                // Update Categories
+                Db.ArticlesCategoriesRelations.RemoveRange(article.ArticleCategories);
+                if (!string.IsNullOrWhiteSpace(selectedCategory))
+                {
+                    var cat = await Db.Categories.FirstOrDefaultAsync(c => c.Name.ToLower() == selectedCategory.ToLower());
+                    if (cat != null)
+                    {
+                        Db.ArticlesCategoriesRelations.Add(new ArticleCategoryEntity
+                        {
+                            Id = Guid.NewGuid(),
+                            Article = article,
+                            Category = cat
+                        });
+                    }
+                }
+
+                // Update Tags
+                Db.ArticlesTagsRelations.RemoveRange(article.ArticleTags);
+                foreach (var tagName in selectedTags)
+                {
+                    var tag = await Db.Tags.FirstOrDefaultAsync(t => t.Name.ToLower() == tagName.ToLower());
+                    if (tag != null)
+                    {
+                        Db.ArticlesTagsRelations.Add(new ArticleTagEntity
+                        {
+                            Id = Guid.NewGuid(),
+                            Article = article,
+                            Tag = tag
+                        });
+                    }
+                }
+
+                await Db.SaveChangesAsync();
+            }
+            Nav.NavigateTo($"/articles/{Id}");
+        }
+        else
+        {
+            var article = new ArticleEntity
+            {
+                Id = Guid.NewGuid(),
+                Title = title,
+                Content = content,
+                CreatedAt = DateTime.UtcNow,
+                LastUpdated = DateTime.UtcNow,
+                AuthorId = Auth.UserId
+            };
+
+            Db.Articles.Add(article);
+
+            if (!string.IsNullOrWhiteSpace(selectedCategory))
+            {
+                var cat = await Db.Categories.FirstOrDefaultAsync(c => c.Name.ToLower() == selectedCategory.ToLower());
+                if (cat != null)
+                {
+                    Db.ArticlesCategoriesRelations.Add(new ArticleCategoryEntity
+                    {
+                        Id = Guid.NewGuid(),
+                        Article = article,
+                        Category = cat
+                    });
+                }
+            }
+
+            foreach (var tagName in selectedTags)
+            {
+                var tag = await Db.Tags.FirstOrDefaultAsync(t => t.Name.ToLower() == tagName.ToLower());
+                if (tag != null)
+                {
+                    Db.ArticlesTagsRelations.Add(new ArticleTagEntity
+                    {
+                        Id = Guid.NewGuid(),
+                        Article = article,
+                        Tag = tag
+                    });
+                }
+            }
+
+            await Db.SaveChangesAsync();
+            Nav.NavigateTo($"/articles/{article.Id}");
+        }
+    }
+}

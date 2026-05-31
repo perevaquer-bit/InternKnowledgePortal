@@ -1,0 +1,88 @@
+@inherits LayoutComponentBase
+@inject AuthStateService Auth
+@inject NavigationManager Nav
+
+<div class="app-layout">
+    @if (Auth.IsAuthenticated)
+    {
+        <header class="mobile-header">
+            <button class="mobile-menu-btn" @onclick="ToggleMobileMenu" aria-label="Toggle menu">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+            </button>
+            <div class="mobile-header-brand">
+                <svg class="sidebar-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>
+                <span class="sidebar-title">Knowledge Portal</span>
+            </div>
+        </header>
+
+        @if (isMobileMenuOpen)
+        {
+            <div class="mobile-drawer-backdrop" @onclick="CloseMobileMenu"></div>
+        }
+
+        <aside class="sidebar @(isMobileMenuOpen ? "mobile-open" : "")">
+            <div class="sidebar-header">
+                <svg class="sidebar-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>
+                <span class="sidebar-title">Knowledge Portal</span>
+            </div>
+            <nav class="sidebar-nav">
+                <a href="/" class="nav-item @(IsActive("/") ? "active" : "")" @onclick="CloseMobileMenu">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z"/></svg>
+                    <span>Articles</span>
+                </a>
+                <a href="/documents" class="nav-item @(IsActive("/documents") ? "active" : "")" @onclick="CloseMobileMenu">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
+                    <span>Documents</span>
+                </a>
+                @if (Auth.IsAdmin)
+                {
+                    <a href="/admin" class="nav-item @(IsActive("/admin") ? "active" : "")" @onclick="CloseMobileMenu">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
+                        <span>Admin Panel</span>
+                    </a>
+                }
+            </nav>
+            <div class="sidebar-footer">
+                <div class="user-info">
+                    <div class="user-avatar">@Auth.Alias[0..1].ToUpper()</div>
+                    <div class="user-details">
+                        <span class="user-name">@Auth.Alias</span>
+                        <span class="user-role badge badge-@Auth.Role.ToLower()">@Auth.Role</span>
+                    </div>
+                </div>
+                <button class="btn-ghost btn-sm" @onclick="() => { Logout(); CloseMobileMenu(); }">Logout</button>
+            </div>
+        </aside>
+    }
+
+    <main class="@(Auth.IsAuthenticated ? "main-content" : "main-content-full")">
+        @Body
+    </main>
+</div>
+
+@code {
+    private bool isMobileMenuOpen = false;
+
+    private void ToggleMobileMenu()
+    {
+        isMobileMenuOpen = !isMobileMenuOpen;
+    }
+
+    private void CloseMobileMenu()
+    {
+        isMobileMenuOpen = false;
+    }
+
+    private bool IsActive(string href)
+    {
+        var relativePath = Nav.ToBaseRelativePath(Nav.Uri);
+        if (href == "/") return string.IsNullOrEmpty(relativePath);
+        return ("/" + relativePath).StartsWith(href);
+    }
+
+    private void Logout()
+    {
+        Auth.Logout();
+        Nav.NavigateTo("/login", forceLoad: true);
+    }
+}

@@ -1,0 +1,28 @@
+## User-specific files
+*.rsuser
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+## Build results
+[Dd]ebug/
+[Dd]ebugPublic/
+[Rr]elease/
+[Xx]64/
+[Xx]84/
+bbin/
+bin/
+obj/
+
+## Visual Studio cache and settings
+.vs/
+.vscode/
+
+## Secrets and local configurations
+_git-crypt/
+secrets.json
+appsettings.Development.json
+
+## Docker temporary files
+.dockerignore

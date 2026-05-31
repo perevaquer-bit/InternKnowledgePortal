@@ -1,0 +1,165 @@
+@page "/articles/{Id:guid}"
+@using Microsoft.EntityFrameworkCore
+@using InternKnowledgePortal.Entities
+@inject AuthStateService Auth
+@inject InternKnowledgePortal.Data.AppDbContext Db
+@inject NavigationManager Nav
+
+<PageTitle>@(article?.Title ?? "Article") — Knowledge Portal</PageTitle>
+
+<a href="/" class="back-link">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+    Back to Articles
+</a>
+
+@if (article == null)
+{
+    <div class="empty-state">
+        <h3>Article not found</h3>
+        <p class="body-md">The article you're looking for doesn't exist.</p>
+    </div>
+}
+else
+{
+    <div class="article-detail">
+        <div class="article-header">
+            <div class="flex justify-between items-center" style="margin-bottom: 10px;">
+                <h1 class="article-title" style="margin: 0;">@article.Title</h1>
+                <button class="btn btn-ghost" @onclick="ToggleFavorite" style="padding: 6px; display: flex; align-items: center; justify-content: center; background: transparent; border: none; cursor: pointer;" title="Toggle Favorite">
+                    @if (article.IsFavorite)
+                    {
+                        <svg width="28" height="28" viewBox="0 0 24 24" fill="#ffb703" stroke="#ffb703" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                    }
+                    else
+                    {
+                        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#8d99ae" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                    }
+                </button>
+            </div>
+            
+            <div class="article-meta">
+                <span class="user-avatar" style="width:28px;height:28px;font-size:11px;">@article.AuthorAlias[0..1].ToUpper()</span>
+                <span><strong>@article.AuthorAlias</strong></span>
+                <span class="dot"></span>
+                <span>@article.CreatedAt.ToString("MMMM d, yyyy 'at' HH:mm")</span>
+                @if (article.LastUpdated != article.CreatedAt)
+                {
+                    <span class="dot"></span>
+                    <span class="text-muted">Updated @article.LastUpdated.ToString("MMM d, yyyy")</span>
+                }
+            </div>
+
+            @if (article.Categories.Any() || article.Tags.Any())
+            {
+                <div class="flex gap-sm items-center mt-sm" style="flex-wrap: wrap;">
+                    @foreach (var cat in article.Categories)
+                    {
+                        <span class="badge badge-admin" style="font-size: 11px;">Category: @cat</span>
+                    }
+                    @foreach (var tag in article.Tags)
+                    {
+                        <span class="badge badge-reader" style="font-size: 11px;">#@tag</span>
+                    }
+                </div>
+            }
+        </div>
+
+        <div class="article-content">
+            @((MarkupString)article.Content)
+        </div>
+
+        @if (Auth.IsAdmin || (Auth.CanWrite && article.AuthorId == Auth.UserId))
+        {
+            <div class="flex gap-sm mt-lg">
+                <a href="/articles/@article.Id/edit" class="btn btn-secondary btn-sm">Edit</a>
+                @if (Auth.IsAdmin)
+                {
+                    <button class="btn btn-danger btn-sm" @onclick="DeleteArticle">Delete</button>
+                }
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private ArticleResponse? article;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Auth.IsAuthenticated)
+        {
+            Nav.NavigateTo("/login");
+            return;
+        }
+
+        await LoadArticle();
+    }
+
+    private async Task LoadArticle()
+    {
+        var entity = await Db.Articles
+            .Include(a => a.Author)
+            .Include(a => a.ArticleCategories).ThenInclude(ac => ac.Category)
+            .Include(a => a.ArticleTags).ThenInclude(at => at.Tag)
+            .Include(a => a.UserArticles)
+            .FirstOrDefaultAsync(a => a.Id == Id);
+
+        if (entity != null)
+        {
+            article = new ArticleResponse
+            {
+                Id = entity.Id,
+                Title = entity.Title,
+                Content = entity.Content,
+                CreatedAt = entity.CreatedAt,
+                LastUpdated = entity.LastUpdated,
+                AuthorAlias = entity.Author.Alias,
+                AuthorId = entity.AuthorId,
+                IsFavorite = await Db.UsersArticlesRelations.AnyAsync(ua => ua.IdUser == Auth.UserId && ua.IdArticle == Id && ua.IsFavorite),
+                Categories = entity.ArticleCategories.Select(ac => ac.Category.Name).ToList(),
+                Tags = entity.ArticleTags.Select(at => at.Tag.Name).ToList()
+            };
+        }
+    }
+
+    private async Task ToggleFavorite()
+    {
+        if (article == null) return;
+
+        var fav = await Db.UsersArticlesRelations
+            .FirstOrDefaultAsync(ua => ua.IdUser == Auth.UserId && ua.IdArticle == article.Id);
+
+        if (fav == null)
+        {
+            fav = new UserArticleEntity
+            {
+                Id = Guid.NewGuid(),
+                IdUser = Auth.UserId,
+                IdArticle = article.Id,
+                IsFavorite = true
+            };
+            Db.UsersArticlesRelations.Add(fav);
+            article.IsFavorite = true;
+        }
+        else
+        {
+            fav.IsFavorite = !fav.IsFavorite;
+            article.IsFavorite = fav.IsFavorite;
+        }
+
+        await Db.SaveChangesAsync();
+    }
+
+    private async Task DeleteArticle()
+    {
+        var entity = await Db.Articles.FirstOrDefaultAsync(a => a.Id == Id);
+        if (entity != null)
+        {
+            Db.Articles.Remove(entity);
+            await Db.SaveChangesAsync();
+        }
+        Nav.NavigateTo("/");
+    }
+}

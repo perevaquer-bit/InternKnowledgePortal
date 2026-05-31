@@ -1,0 +1,460 @@
+@page "/documents"
+@using Microsoft.EntityFrameworkCore
+@using InternKnowledgePortal.Entities
+@inject AuthStateService Auth
+@inject InternKnowledgePortal.Data.AppDbContext Db
+@inject NavigationManager Nav
+
+<PageTitle>Documents — Knowledge Portal</PageTitle>
+
+@if (!Auth.IsAuthenticated)
+{
+    return;
+}
+
+<div class="page-header">
+    <h1 class="headline-md">Documents</h1>
+    @if (Auth.CanWrite)
+    {
+        <button class="btn btn-primary" @onclick="ToggleUpload">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2-2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+            Upload PDF
+        </button>
+    }
+</div>
+
+@if (showUpload)
+{
+    <div class="card mb-lg">
+        <h3 class="headline-sm mb-md">Upload Document</h3>
+        @if (!string.IsNullOrEmpty(uploadError))
+        {
+            <div class="alert alert-error">@uploadError</div>
+        }
+        @if (!string.IsNullOrEmpty(uploadSuccess))
+        {
+            <div class="alert alert-success">@uploadSuccess</div>
+        }
+        <div class="form-group">
+            <label class="form-label">Document Title</label>
+            <input class="form-input" @bind="uploadTitle" placeholder="Enter document title" />
+        </div>
+        <div class="form-group">
+            <label class="form-label">Category</label>
+            <select class="form-select" @bind="uploadCategory">
+                <option value="">-- Select Category --</option>
+                @foreach (var cat in availableCategories)
+                {
+                    <option value="@cat.Name">@cat.Name</option>
+                }
+            </select>
+        </div>
+        <div class="form-group">
+            <label class="form-label">Tags (Select all that apply)</label>
+            <div class="flex gap-sm flex-wrap" style="margin-top: 5px;">
+                @foreach (var tag in availableTags)
+                {
+                    <label class="flex items-center gap-xs cursor-pointer" style="margin-right: 15px; user-select: none;">
+                        <input type="checkbox" checked="@uploadTags.Contains(tag.Name)" @onchange="(e) => ToggleUploadTag(tag.Name, e.Value)" />
+                        <span style="font-size: 14px;">@tag.Name</span>
+                    </label>
+                }
+            </div>
+        </div>
+        <div class="form-group">
+            <label class="form-label">PDF File (max 20 MB)</label>
+            <InputFile class="form-input" OnChange="HandleFileSelected" accept=".pdf" />
+        </div>
+        <div class="flex gap-sm">
+            <button class="btn btn-primary" @onclick="HandleUpload" disabled="@(isUploading || selectedFile == null)">
+                @(isUploading ? "Uploading..." : "Upload")
+            </button>
+            <button class="btn btn-secondary" @onclick="ToggleUpload">Cancel</button>
+        </div>
+    </div>
+}
+
+@if (viewingDocId.HasValue)
+{
+    <div class="card mb-lg">
+        <div class="flex justify-between items-center mb-md">
+            <h3 class="headline-sm">@viewingDocTitle</h3>
+            <button class="btn btn-secondary btn-sm" @onclick="CloseViewer">Close</button>
+        </div>
+        <div class="pdf-viewer">
+            <iframe src="/api/documents/@viewingDocId/file" title="@viewingDocTitle"></iframe>
+        </div>
+    </div>
+}
+
+<!-- Search & Filters -->
+<div class="card mb-lg" style="padding: 16px; margin-bottom: 24px;">
+    <div class="flex gap-md" style="flex-wrap: wrap; align-items: flex-end;">
+        <div class="form-group" style="flex: 1; min-width: 200px; margin: 0;">
+            <label class="form-label" style="font-size: 12px; margin-bottom: 4px;">Search Documents</label>
+            <input class="form-input" @bind="searchText" @bind:event="oninput" @onkeyup="ApplyFilters" placeholder="Search by title..." style="padding: 8px 12px;" />
+        </div>
+        <div class="form-group" style="width: 180px; margin: 0;">
+            <label class="form-label" style="font-size: 12px; margin-bottom: 4px;">Category</label>
+            <select class="form-select" @bind="selectedCategoryFilter" @bind:after="ApplyFilters" style="padding: 8px 12px;">
+                <option value="">All Categories</option>
+                @foreach (var cat in categoriesList)
+                {
+                    <option value="@cat">@cat</option>
+                }
+            </select>
+        </div>
+        <div class="form-group" style="width: 180px; margin: 0;">
+            <label class="form-label" style="font-size: 12px; margin-bottom: 4px;">Tag</label>
+            <select class="form-select" @bind="selectedTagFilter" @bind:after="ApplyFilters" style="padding: 8px 12px;">
+                <option value="">All Tags</option>
+                @foreach (var tag in tagsList)
+                {
+                    <option value="@tag">@tag</option>
+                }
+            </select>
+        </div>
+        <div class="flex items-center gap-xs" style="margin-bottom: 10px; user-select: none; cursor: pointer;">
+            <input type="checkbox" id="favoriteCheckbox" @bind="showFavoritesOnlyFilter" @bind:after="ApplyFilters" style="width: 16px; height: 16px;" />
+            <label for="favoriteCheckbox" style="font-size: 14px; cursor: pointer;">Favorites Only</label>
+        </div>
+    </div>
+</div>
+
+@if (!documents.Any())
+{
+    <div class="empty-state">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1"><path d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
+        <h3>No documents found</h3>
+        <p class="body-md">Try modifying your search or filter options.</p>
+    </div>
+}
+else
+{
+    <div class="table-container">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th style="width: 60px; text-align: center;">Fav</th>
+                    <th>Title</th>
+                    <th>Categories & Tags</th>
+                    <th>Uploaded by</th>
+                    <th>Size</th>
+                    <th>Date</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var doc in documents)
+                {
+                    <tr>
+                        <td style="text-align: center;">
+                            <button class="btn btn-ghost" @onclick="() => ToggleFavorite(doc)" style="padding: 4px; border: none; background: transparent; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;" title="Toggle Favorite">
+                                @if (doc.IsFavorite)
+                                {
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="#ffb703" stroke="#ffb703" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                                }
+                                else
+                                {
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8d99ae" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                                }
+                            </button>
+                        </td>
+                        <td><strong>@doc.Title</strong></td>
+                        <td>
+                            <div class="flex gap-xs" style="flex-wrap: wrap;">
+                                @foreach (var cat in doc.Categories)
+                                {
+                                    <span class="badge badge-admin" style="font-size: 9px; padding: 1px 4px;">@cat</span>
+                                }
+                                @foreach (var tag in doc.Tags)
+                                {
+                                    <span class="badge badge-reader" style="font-size: 9px; padding: 1px 4px;">#@tag</span>
+                                }
+                            </div>
+                        </td>
+                        <td>@doc.UploaderAlias</td>
+                        <td class="text-muted">@FormatSize(doc.FileSizeBytes)</td>
+                        <td class="text-muted">@doc.UploadDate.ToString("MMM d, yyyy")</td>
+                        <td>
+                            <div class="flex gap-sm">
+                                <button class="btn btn-secondary btn-sm" @onclick="() => ViewDocument(doc.Id, doc.Title)">
+                                    View PDF
+                                </button>
+                                @if (Auth.IsAdmin)
+                                {
+                                    <button class="btn btn-danger btn-sm" @onclick="() => DeleteDocument(doc.Id)">Delete</button>
+                                }
+                            </div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private List<DocumentResponse> documents = new();
+    private bool showUpload;
+    private string uploadTitle = "";
+    private IBrowserFile? selectedFile;
+    private bool isUploading;
+    private string? uploadError;
+    private string? uploadSuccess;
+    private Guid? viewingDocId;
+    private string viewingDocTitle = "";
+
+    private List<CategoryEntity> availableCategories = new();
+    private List<TagEntity> availableTags = new();
+    private string uploadCategory = "";
+    private List<string> uploadTags = new();
+
+    private string searchText = "";
+    private string selectedCategoryFilter = "";
+    private string selectedTagFilter = "";
+    private bool showFavoritesOnlyFilter = false;
+
+    private List<string> categoriesList = new();
+    private List<string> tagsList = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Auth.IsAuthenticated)
+        {
+            Nav.NavigateTo("/login");
+            return;
+        }
+
+        availableCategories = await Db.Categories.OrderBy(c => c.Name).ToListAsync();
+        availableTags = await Db.Tags.OrderBy(t => t.Name).ToListAsync();
+        
+        categoriesList = availableCategories.Select(c => c.Name).ToList();
+        tagsList = availableTags.Select(t => t.Name).ToList();
+
+        await LoadDocuments();
+    }
+
+    private async Task ApplyFilters()
+    {
+        await LoadDocuments();
+    }
+
+    private async Task LoadDocuments()
+    {
+        IQueryable<DocumentEntity> query = Db.Documents
+            .Include(d => d.Uploader)
+            .Include(d => d.DocumentCategories).ThenInclude(dc => dc.Category)
+            .Include(d => d.DocumentTags).ThenInclude(dt => dt.Tag)
+            .Include(d => d.UserDocuments);
+
+        if (!string.IsNullOrWhiteSpace(searchText))
+        {
+            var cleanSearch = searchText.Trim().ToLower();
+            query = query.Where(d => d.Title.ToLower().Contains(cleanSearch));
+        }
+
+        if (!string.IsNullOrWhiteSpace(selectedCategoryFilter))
+        {
+            query = query.Where(d => d.DocumentCategories.Any(dc => dc.Category.Name == selectedCategoryFilter));
+        }
+
+        if (!string.IsNullOrWhiteSpace(selectedTagFilter))
+        {
+            query = query.Where(d => d.DocumentTags.Any(dt => dt.Tag.Name == selectedTagFilter));
+        }
+
+        if (showFavoritesOnlyFilter)
+        {
+            query = query.Where(d => d.UserDocuments.Any(ud => ud.IdUser == Auth.UserId && ud.IsFavorite));
+        }
+
+        var list = await query
+            .OrderByDescending(d => d.UploadDate)
+            .ToListAsync();
+
+        documents = list.Select(d => new DocumentResponse
+        {
+            Id = d.Id,
+            Title = d.Title,
+            ContentType = d.ContentType,
+            FileSizeBytes = d.FileSizeBytes,
+            UploadDate = d.UploadDate,
+            UploaderAlias = d.Uploader.Alias,
+            IsFavorite = d.UserDocuments.Any(ud => ud.IdUser == Auth.UserId && ud.IsFavorite),
+            Categories = d.DocumentCategories.Select(dc => dc.Category.Name).ToList(),
+            Tags = d.DocumentTags.Select(dt => dt.Tag.Name).ToList()
+        }).ToList();
+    }
+
+    private void ToggleUpload()
+    {
+        showUpload = !showUpload;
+        uploadError = null;
+        uploadSuccess = null;
+        uploadTitle = "";
+        selectedFile = null;
+        uploadCategory = "";
+        uploadTags.Clear();
+    }
+
+    private void ToggleUploadTag(string tagName, object? checkedValue)
+    {
+        bool isChecked = checkedValue is bool b && b;
+        if (isChecked)
+        {
+            if (!uploadTags.Contains(tagName))
+                uploadTags.Add(tagName);
+        }
+        else
+        {
+            uploadTags.Remove(tagName);
+        }
+    }
+
+    private void HandleFileSelected(InputFileChangeEventArgs e)
+    {
+        selectedFile = e.File;
+        uploadError = null;
+
+        if (selectedFile.Size > 20 * 1024 * 1024)
+        {
+            uploadError = "File exceeds 20 MB limit.";
+            selectedFile = null;
+        }
+        else if (selectedFile.ContentType != "application/pdf")
+        {
+            uploadError = "Only PDF files are allowed.";
+            selectedFile = null;
+        }
+    }
+
+    private async Task HandleUpload()
+    {
+        if (selectedFile == null) return;
+
+        isUploading = true;
+        uploadError = null;
+
+        try
+        {
+            using var ms = new MemoryStream();
+            await selectedFile.OpenReadStream(20 * 1024 * 1024).CopyToAsync(ms);
+
+            var doc = new DocumentEntity
+            {
+                Id = Guid.NewGuid(),
+                Title = string.IsNullOrWhiteSpace(uploadTitle) ? selectedFile.Name : uploadTitle,
+                ContentType = "application/pdf",
+                FileSizeBytes = (int)selectedFile.Size,
+                FileData = ms.ToArray(),
+                UploadDate = DateTime.UtcNow,
+                UploaderId = Auth.UserId
+            };
+
+            Db.Documents.Add(doc);
+
+            if (!string.IsNullOrWhiteSpace(uploadCategory))
+            {
+                var cat = await Db.Categories.FirstOrDefaultAsync(c => c.Name.ToLower() == uploadCategory.ToLower());
+                if (cat != null)
+                {
+                    Db.DocumentsCategoriesRelations.Add(new DocumentCategoryEntity
+                    {
+                        Id = Guid.NewGuid(),
+                        Document = doc,
+                        Category = cat
+                    });
+                }
+            }
+
+            foreach (var tagName in uploadTags)
+            {
+                var tag = await Db.Tags.FirstOrDefaultAsync(t => t.Name.ToLower() == tagName.ToLower());
+                if (tag != null)
+                {
+                    Db.DocumentsTagsRelations.Add(new DocumentTagEntity
+                    {
+                        Id = Guid.NewGuid(),
+                        Document = doc,
+                        Tag = tag
+                    });
+                }
+            }
+
+            await Db.SaveChangesAsync();
+
+            uploadSuccess = $"'{doc.Title}' uploaded successfully.";
+            selectedFile = null;
+            uploadTitle = "";
+            uploadCategory = "";
+            uploadTags.Clear();
+            await LoadDocuments();
+        }
+        catch (Exception ex)
+        {
+            uploadError = $"Upload failed: {ex.Message}";
+        }
+        finally
+        {
+            isUploading = false;
+        }
+    }
+
+    private void ViewDocument(Guid id, string title)
+    {
+        viewingDocId = id;
+        viewingDocTitle = title;
+    }
+
+    private void CloseViewer()
+    {
+        viewingDocId = null;
+    }
+
+    private async Task DeleteDocument(Guid id)
+    {
+        var doc = await Db.Documents.FindAsync(id);
+        if (doc != null)
+        {
+            Db.Documents.Remove(doc);
+            await Db.SaveChangesAsync();
+            if (viewingDocId == id) viewingDocId = null;
+            await LoadDocuments();
+        }
+    }
+
+    private async Task ToggleFavorite(DocumentResponse docResp)
+    {
+        var fav = await Db.UsersDocumentsRelations
+            .FirstOrDefaultAsync(ud => ud.IdUser == Auth.UserId && ud.IdDocument == docResp.Id);
+
+        if (fav == null)
+        {
+            fav = new UserDocumentEntity
+            {
+                Id = Guid.NewGuid(),
+                IdUser = Auth.UserId,
+                IdDocument = docResp.Id,
+                IsFavorite = true
+            };
+            Db.UsersDocumentsRelations.Add(fav);
+            docResp.IsFavorite = true;
+        }
+        else
+        {
+            fav.IsFavorite = !fav.IsFavorite;
+            docResp.IsFavorite = fav.IsFavorite;
+        }
+
+        await Db.SaveChangesAsync();
+        await LoadDocuments(); // Refresh to reflect favorite filters immediately
+    }
+
+    private string FormatSize(int bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
+        return $"{bytes / (1024.0 * 1024.0):F1} MB";
+    }
+}

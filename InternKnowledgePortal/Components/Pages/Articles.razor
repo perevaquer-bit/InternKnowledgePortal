@@ -1,0 +1,247 @@
+@page "/"
+@using Microsoft.EntityFrameworkCore
+@using InternKnowledgePortal.Entities
+@inject AuthStateService Auth
+@inject InternKnowledgePortal.Data.AppDbContext Db
+@inject NavigationManager Nav
+
+<PageTitle>Articles — Knowledge Portal</PageTitle>
+
+@if (!Auth.IsAuthenticated)
+{
+    <div class="loading-state">
+        <p>Redirecting to login...</p>
+    </div>
+    return;
+}
+
+<div class="page-header">
+    <h1 class="headline-md">Articles</h1>
+    @if (Auth.CanWrite)
+    {
+        <a href="/articles/new" class="btn btn-primary">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+            New Article
+        </a>
+    }
+</div>
+
+<!-- Search & Filters -->
+<div class="card mb-lg" style="padding: 16px; margin-bottom: 24px;">
+    <div class="flex gap-md" style="flex-wrap: wrap; align-items: flex-end;">
+        <div class="form-group" style="flex: 1; min-width: 200px; margin: 0;">
+            <label class="form-label" style="font-size: 12px; margin-bottom: 4px;">Search Articles</label>
+            <input class="form-input" @bind="searchText" @bind:event="oninput" @onkeyup="ApplyFilters" placeholder="Search by title or content..." style="padding: 8px 12px;" />
+        </div>
+        <div class="form-group" style="width: 180px; margin: 0;">
+            <label class="form-label" style="font-size: 12px; margin-bottom: 4px;">Category</label>
+            <select class="form-select" @bind="selectedCategoryFilter" @bind:after="ApplyFilters" style="padding: 8px 12px;">
+                <option value="">All Categories</option>
+                @foreach (var cat in categoriesList)
+                {
+                    <option value="@cat">@cat</option>
+                }
+            </select>
+        </div>
+        <div class="form-group" style="width: 180px; margin: 0;">
+            <label class="form-label" style="font-size: 12px; margin-bottom: 4px;">Tag</label>
+            <select class="form-select" @bind="selectedTagFilter" @bind:after="ApplyFilters" style="padding: 8px 12px;">
+                <option value="">All Tags</option>
+                @foreach (var tag in tagsList)
+                {
+                    <option value="@tag">@tag</option>
+                }
+            </select>
+        </div>
+        <div class="flex items-center gap-xs" style="margin-bottom: 10px; user-select: none; cursor: pointer;">
+            <input type="checkbox" id="favoriteCheckbox" @bind="showFavoritesOnlyFilter" @bind:after="ApplyFilters" style="width: 16px; height: 16px;" />
+            <label for="favoriteCheckbox" style="font-size: 14px; cursor: pointer;">Favorites Only</label>
+        </div>
+    </div>
+</div>
+
+@if (!articles.Any())
+{
+    <div class="empty-state">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1"><path d="M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z" /></svg>
+        <h3>No articles found</h3>
+        <p class="body-md">Try modifying your search or filter options.</p>
+    </div>
+}
+else
+{
+    <div class="articles-grid">
+        @foreach (var article in articles)
+        {
+            <div class="card card-clickable article-card" style="position: relative; display: flex; flex-direction: column; cursor: default;">
+                <a href="/articles/@article.Id" style="text-decoration: none; color: inherit; flex-grow: 1;">
+                    <div class="card-meta">
+                        <span class="user-avatar" style="width:24px;height:24px;font-size:10px;">@article.AuthorAlias[0..1].ToUpper()</span>
+                        <span>@article.AuthorAlias</span>
+                        <span>•</span>
+                        <span>@article.CreatedAt.ToString("MMM d, yyyy")</span>
+                    </div>
+                    <div class="flex justify-between items-start" style="margin-top: 8px;">
+                        <div class="card-title" style="margin: 0; flex: 1;">@article.Title</div>
+                        <button class="btn btn-ghost" @onclick="() => ToggleFavorite(article)" @onclick:stopPropagation="true" style="padding: 4px; border: none; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center; margin-left: 8px;" title="Toggle Favorite">
+                            @if (article.IsFavorite)
+                            {
+                                <svg width="22" height="22" viewBox="0 0 24 24" fill="#ffb703" stroke="#ffb703" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                            }
+                            else
+                            {
+                                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#8d99ae" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                            }
+                        </button>
+                    </div>
+                    <div class="card-excerpt" style="margin-top: 8px;">@StripHtml(article.Content)</div>
+                </a>
+                
+                @if (article.Categories.Any() || article.Tags.Any())
+                {
+                    <div class="flex gap-xs" style="margin-top: 12px; flex-wrap: wrap;">
+                        @foreach (var cat in article.Categories)
+                        {
+                            <span class="badge badge-admin" style="font-size: 10px; padding: 2px 6px;">@cat</span>
+                        }
+                        @foreach (var tag in article.Tags)
+                        {
+                            <span class="badge badge-reader" style="font-size: 10px; padding: 2px 6px;">#@tag</span>
+                        }
+                    </div>
+                }
+
+                <div class="card-footer" style="margin-top: auto; padding-top: 12px;">
+                    <span class="label-sm text-muted">@TimeSince(article.CreatedAt)</span>
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private List<ArticleResponse> articles = new();
+
+    private string searchText = "";
+    private string selectedCategoryFilter = "";
+    private string selectedTagFilter = "";
+    private bool showFavoritesOnlyFilter = false;
+
+    private List<string> categoriesList = new();
+    private List<string> tagsList = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Auth.IsAuthenticated)
+        {
+            categoriesList = await Db.Categories.Select(c => c.Name).OrderBy(n => n).ToListAsync();
+            tagsList = await Db.Tags.Select(t => t.Name).OrderBy(n => n).ToListAsync();
+            await LoadArticles();
+        }
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender && !Auth.IsAuthenticated)
+        {
+            Nav.NavigateTo("/login", replace: true);
+        }
+    }
+
+    private async Task ApplyFilters()
+    {
+        await LoadArticles();
+    }
+
+    private async Task LoadArticles()
+    {
+        IQueryable<ArticleEntity> query = Db.Articles
+            .Include(a => a.Author)
+            .Include(a => a.ArticleCategories).ThenInclude(ac => ac.Category)
+            .Include(a => a.ArticleTags).ThenInclude(at => at.Tag)
+            .Include(a => a.UserArticles);
+
+        if (!string.IsNullOrWhiteSpace(searchText))
+        {
+            var cleanSearch = searchText.Trim().ToLower();
+            query = query.Where(a => a.Title.ToLower().Contains(cleanSearch) || a.Content.ToLower().Contains(cleanSearch));
+        }
+
+        if (!string.IsNullOrWhiteSpace(selectedCategoryFilter))
+        {
+            query = query.Where(a => a.ArticleCategories.Any(ac => ac.Category.Name == selectedCategoryFilter));
+        }
+
+        if (!string.IsNullOrWhiteSpace(selectedTagFilter))
+        {
+            query = query.Where(a => a.ArticleTags.Any(at => at.Tag.Name == selectedTagFilter));
+        }
+
+        if (showFavoritesOnlyFilter)
+        {
+            query = query.Where(a => a.UserArticles.Any(ua => ua.IdUser == Auth.UserId && ua.IsFavorite));
+        }
+
+        var list = await query
+            .OrderByDescending(a => a.CreatedAt)
+            .ToListAsync();
+
+        articles = list.Select(a => new ArticleResponse
+        {
+            Id = a.Id,
+            Title = a.Title,
+            Content = a.Content,
+            CreatedAt = a.CreatedAt,
+            LastUpdated = a.LastUpdated,
+            AuthorAlias = a.Author.Alias,
+            AuthorId = a.AuthorId,
+            IsFavorite = a.UserArticles.Any(ua => ua.IdUser == Auth.UserId && ua.IsFavorite),
+            Categories = a.ArticleCategories.Select(ac => ac.Category.Name).ToList(),
+            Tags = a.ArticleTags.Select(at => at.Tag.Name).ToList()
+        }).ToList();
+    }
+
+    private async Task ToggleFavorite(ArticleResponse articleResp)
+    {
+        var fav = await Db.UsersArticlesRelations
+            .FirstOrDefaultAsync(ua => ua.IdUser == Auth.UserId && ua.IdArticle == articleResp.Id);
+
+        if (fav == null)
+        {
+            fav = new UserArticleEntity
+            {
+                Id = Guid.NewGuid(),
+                IdUser = Auth.UserId,
+                IdArticle = articleResp.Id,
+                IsFavorite = true
+            };
+            Db.UsersArticlesRelations.Add(fav);
+            articleResp.IsFavorite = true;
+        }
+        else
+        {
+            fav.IsFavorite = !fav.IsFavorite;
+            articleResp.IsFavorite = fav.IsFavorite;
+        }
+
+        await Db.SaveChangesAsync();
+        await LoadArticles(); // Refresh list to respect "Favorites Only" filter immediately
+    }
+
+    private string StripHtml(string html)
+    {
+        if (string.IsNullOrEmpty(html)) return string.Empty;
+        var text = System.Text.RegularExpressions.Regex.Replace(html, "<.*?>", " ");
+        text = System.Net.WebUtility.HtmlDecode(text).Trim();
+        return text.Length > 160 ? text[..160] + "…" : text;
+    }
+
+    private string TimeSince(DateTime date)
+    {
+        var diff = DateTime.UtcNow - date;
+        if (diff.TotalMinutes < 60) return $"{(int)diff.TotalMinutes}m ago";
+        if (diff.TotalHours < 24) return $"{(int)diff.TotalHours}h ago";
+        if (diff.TotalDays < 30) return $"{(int)diff.TotalDays}d ago";
+        return date.ToString("MMM d, yyyy");
+    }
+}

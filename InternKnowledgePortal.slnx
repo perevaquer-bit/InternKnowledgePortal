@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="InternKnowledgePortal/InternKnowledgePortal.csproj" />
+  <Project Path="InternKnowledgePortalFrontend/InternKnowledgePortalFrontend.csproj" Id="af7e35a3-1b7a-44a6-afe0-ba87ec2d884c" />
+  <Project Path="Shared/Shared.csproj" Id="f74a934a-68ba-4ebd-b1a7-1a1fc9e031fc" />
+</Solution>

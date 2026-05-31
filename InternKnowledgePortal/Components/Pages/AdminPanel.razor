@@ -1,0 +1,127 @@
+@page "/admin"
+@using Microsoft.EntityFrameworkCore
+@inject AuthStateService Auth
+@inject InternKnowledgePortal.Data.AppDbContext Db
+@inject NavigationManager Nav
+
+<PageTitle>Admin Panel — Knowledge Portal</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1 class="headline-md">Admin Panel</h1>
+        <p class="body-md text-muted mt-sm">Manage user roles and permissions</p>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(successMessage))
+{
+    <div class="alert alert-success mb-md">@successMessage</div>
+}
+
+<div class="table-container">
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>User</th>
+                <th>Email</th>
+                <th>Current Role</th>
+                <th>Change Role</th>
+                <th>Joined</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var user in users)
+            {
+                <tr>
+                    <td>
+                        <div class="flex items-center gap-sm">
+                            <span class="user-avatar" style="width:28px;height:28px;font-size:10px;">@user.Alias[0..1].ToUpper()</span>
+                            <strong>@user.Alias</strong>
+                        </div>
+                    </td>
+                    <td class="text-muted">@user.Email</td>
+                    <td>
+                        <span class="badge badge-@user.Role.ToLower()">@user.Role</span>
+                    </td>
+                    <td>
+                        <select class="form-select"
+                                value="@user.Role"
+                                @onchange="(e) => OnRoleChange(user.Id, e.Value?.ToString())">
+                            <option value="Admin">Admin</option>
+                            <option value="Contributor">Contributor</option>
+                            <option value="Reader">Reader</option>
+                        </select>
+                    </td>
+                    <td class="text-muted">@user.CreatedAt.ToString("MMM d, yyyy")</td>
+                    <td>
+                        <button class="btn btn-primary btn-sm"
+                                @onclick="() => SaveRole(user.Id)"
+                                disabled="@(!pendingChanges.ContainsKey(user.Id))">
+                            Save
+                        </button>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private List<UserResponse> users = new();
+    private Dictionary<Guid, string> pendingChanges = new();
+    private string? successMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Auth.IsAuthenticated || !Auth.IsAdmin)
+        {
+            Nav.NavigateTo("/login");
+            return;
+        }
+        await LoadUsers();
+    }
+
+    private async Task LoadUsers()
+    {
+        users = await Db.Users
+            .OrderBy(u => u.CreatedAt)
+            .Select(u => new UserResponse
+            {
+                Id = u.Id,
+                Alias = u.Alias,
+                Email = u.Email,
+                Role = u.Role.ToString(),
+                CreatedAt = u.CreatedAt
+            }).ToListAsync();
+    }
+
+    private void OnRoleChange(Guid userId, string? newRole)
+    {
+        if (newRole == null) return;
+        var user = users.FirstOrDefault(u => u.Id == userId);
+        if (user != null && user.Role != newRole)
+        {
+            pendingChanges[userId] = newRole;
+        }
+        else
+        {
+            pendingChanges.Remove(userId);
+        }
+    }
+
+    private async Task SaveRole(Guid userId)
+    {
+        if (!pendingChanges.TryGetValue(userId, out var newRole)) return;
+
+        var entity = await Db.Users.FindAsync(userId);
+        if (entity != null && Enum.TryParse<InternKnowledgePortal.Entities.Enums.UserRoleEnum>(newRole, true, out var role))
+        {
+            entity.Role = role;
+            await Db.SaveChangesAsync();
+            pendingChanges.Remove(userId);
+            successMessage = $"Role for '{entity.Alias}' updated to {newRole}.";
+            await LoadUsers();
+        }
+    }
+}
