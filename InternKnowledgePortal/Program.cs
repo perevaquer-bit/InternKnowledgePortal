@@ -41,8 +41,10 @@ builder.Services.AddAuthentication(options =>
 builder.Services.AddAuthorization();
 
 // Application services
-builder.Services.AddDbContext<InternKnowledgePortal.Data.AppDbContext>(options =>
+builder.Services.AddDbContextFactory<InternKnowledgePortal.Data.AppDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
+builder.Services.AddScoped<InternKnowledgePortal.Data.AppDbContext>(p =>
+    p.GetRequiredService<IDbContextFactory<InternKnowledgePortal.Data.AppDbContext>>().CreateDbContext());
 builder.Services.AddSingleton<JwtService>();
 builder.Services.AddScoped<AuthStateService>();
 

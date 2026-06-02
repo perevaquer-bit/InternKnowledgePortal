@@ -95,6 +95,25 @@ namespace InternKnowledgePortal.Controllers
             return File(doc.FileData, doc.ContentType);
         }
 
+        /// <summary>
+        /// Downloads the PDF binary — sets attachment Content-Disposition.
+        /// </summary>
+        [HttpGet("{id}/download")]
+        [AllowAnonymous]
+        public async Task<IActionResult> DownloadFile(Guid id)
+        {
+            var doc = await _db.Documents.FindAsync(id);
+            if (doc == null) return NotFound();
+
+            var filename = doc.Title;
+            if (!filename.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                filename += ".pdf";
+            }
+
+            return File(doc.FileData, doc.ContentType, filename);
+        }
+
         [HttpPost]
         [Authorize(Roles = "Admin,Contributor")]
         [RequestSizeLimit(20 * 1024 * 1024)] // 20 MB

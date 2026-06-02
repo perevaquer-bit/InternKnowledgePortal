@@ -1,0 +1,240 @@
+@page "/admin/categories"
+@using Microsoft.EntityFrameworkCore
+@using System.ComponentModel.DataAnnotations
+@using InternKnowledgePortal.Entities
+@inject AuthStateService Auth
+@inject IDbContextFactory<InternKnowledgePortal.Data.AppDbContext> DbFactory
+@inject NavigationManager Nav
+
+<PageTitle>Manage Categories — Knowledge Portal</PageTitle>
+
+<div class="page-header flex justify-between items-center" style="margin-bottom: 24px;">
+    <div>
+        <h1 class="headline-md">Manage Categories</h1>
+        <p class="body-md text-muted mt-sm">Add or remove categories for articles and documents</p>
+    </div>
+    <div>
+        <a href="/admin" class="btn btn-secondary flex items-center gap-sm">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="19" y1="12" x2="5" y2="12"></line>
+                <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+            <span>Back to Admin Panel</span>
+        </a>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(successMessage))
+{
+    <div class="alert alert-success mb-md">@successMessage</div>
+}
+
+@if (!string.IsNullOrEmpty(errorMessage))
+{
+    <div class="alert alert-error mb-md">@errorMessage</div>
+}
+
+<div class="flex gap-md" style="align-items: flex-start; flex-wrap: wrap;">
+    <!-- Add Category Form -->
+    <div class="card" style="flex: 1; min-width: 300px; padding: 24px;">
+        <h2 class="headline-sm mb-md">Add New Category</h2>
+        <EditForm Model="model" OnValidSubmit="AddCategory" FormName="add-category">
+            <DataAnnotationsValidator />
+            <div class="form-group">
+                <label class="form-label" for="categoryName">Category Name</label>
+                <InputText id="categoryName" class="form-input" @bind-Value="model.Name" placeholder="e.g. Frontend" />
+                <ValidationMessage For="@(() => model.Name)" class="form-error" />
+            </div>
+            <button type="submit" class="btn btn-primary w-full" style="margin-top: 16px;" disabled="@isLoading">
+                @if (isLoading)
+                {
+                    <span class="spinner" style="width:16px;height:16px;border-width:2px;margin:0;"></span>
+                }
+                else
+                {
+                    <span>Add Category</span>
+                }
+            </button>
+        </EditForm>
+    </div>
+
+    <!-- Category List Table -->
+    <div class="card" style="flex: 2; min-width: 400px; padding: 24px;">
+        <h2 class="headline-sm mb-md">Existing Categories</h2>
+        <div class="table-container">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Name</th>
+                        <th>Articles</th>
+                        <th>Documents</th>
+                        <th style="width: 100px; text-align: center;">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (categories.Count == 0)
+                    {
+                        <tr>
+                            <td colspan="4" class="text-center text-muted py-md">No categories found.</td>
+                        </tr>
+                    }
+                    else
+                    {
+                        @foreach (var category in categories)
+                        {
+                            <tr>
+                                <td>
+                                    <strong>@category.Name</strong>
+                                </td>
+                                <td>
+                                    <span class="badge badge-contributor">@category.ArticleCount</span>
+                                </td>
+                                <td>
+                                    <span class="badge badge-reader">@category.DocumentCount</span>
+                                </td>
+                                <td style="text-align: center;">
+                                    <button class="btn btn-danger btn-sm" @onclick="() => DeleteCategory(category.Id)">
+                                        Delete
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+@code {
+    private List<CategoryViewModel> categories = new();
+    private CategoryModel model = new();
+    private string? successMessage;
+    private string? errorMessage;
+    private bool isLoading;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Auth.IsAuthenticated || !Auth.IsAdmin)
+        {
+            Nav.NavigateTo("/login");
+            return;
+        }
+        await LoadCategories();
+    }
+
+    private async Task LoadCategories()
+    {
+        using var db = DbFactory.CreateDbContext();
+        categories = await db.Categories
+            .Select(c => new CategoryViewModel
+            {
+                Id = c.Id,
+                Name = c.Name,
+                ArticleCount = db.ArticlesCategoriesRelations.Count(acr => acr.IdCategory == c.Id),
+                DocumentCount = db.DocumentsCategoriesRelations.Count(dcr => dcr.IdCategory == c.Id)
+            })
+            .OrderBy(c => c.Name)
+            .ToListAsync();
+    }
+
+    private async Task AddCategory()
+    {
+        isLoading = true;
+        successMessage = null;
+        errorMessage = null;
+
+        var nameTrimmed = model.Name.Trim();
+        if (string.IsNullOrWhiteSpace(nameTrimmed))
+        {
+            errorMessage = "Category name cannot be empty.";
+            isLoading = false;
+            return;
+        }
+
+        try
+        {
+            using var db = DbFactory.CreateDbContext();
+            var exists = await db.Categories.AnyAsync(c => c.Name.ToLower() == nameTrimmed.ToLower());
+            if (exists)
+            {
+                errorMessage = "A category with this name already exists.";
+                isLoading = false;
+                return;
+            }
+
+            var category = new CategoryEntity
+            {
+                Id = Guid.NewGuid(),
+                Name = nameTrimmed
+            };
+
+            db.Categories.Add(category);
+            await db.SaveChangesAsync();
+
+            successMessage = $"Category '{nameTrimmed}' has been added successfully.";
+            model = new CategoryModel(); // Reset form
+            await LoadCategories();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Error adding category: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task DeleteCategory(Guid categoryId)
+    {
+        successMessage = null;
+        errorMessage = null;
+
+        try
+        {
+            using var db = DbFactory.CreateDbContext();
+            var category = await db.Categories.FindAsync(categoryId);
+            if (category == null)
+            {
+                errorMessage = "Category not found.";
+                return;
+            }
+
+            // Check if category is in use
+            var isUsed = await db.ArticlesCategoriesRelations.AnyAsync(acr => acr.IdCategory == categoryId)
+                || await db.DocumentsCategoriesRelations.AnyAsync(dcr => dcr.IdCategory == categoryId);
+
+            if (isUsed)
+            {
+                errorMessage = $"Category '{category.Name}' cannot be deleted because it is currently associated with one or more articles or documents.";
+                return;
+            }
+
+            db.Categories.Remove(category);
+            await db.SaveChangesAsync();
+
+            successMessage = $"Category '{category.Name}' has been deleted successfully.";
+            await LoadCategories();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Error deleting category: {ex.Message}";
+        }
+    }
+
+    public class CategoryModel
+    {
+        [Required(ErrorMessage = "Category name is required.")]
+        [StringLength(50, ErrorMessage = "Category name cannot exceed 50 characters.")]
+        public string Name { get; set; } = string.Empty;
+    }
+
+    public class CategoryViewModel
+    {
+        public Guid Id { get; set; }
+        public string Name { get; set; } = string.Empty;
+        public int ArticleCount { get; set; }
+        public int DocumentCount { get; set; }
+    }
+}

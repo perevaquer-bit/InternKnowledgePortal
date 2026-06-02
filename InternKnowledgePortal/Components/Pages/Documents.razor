@@ -1,8 +1,9 @@
 @page "/documents"
+@page "/documents/{AutoViewId:guid}"
 @using Microsoft.EntityFrameworkCore
 @using InternKnowledgePortal.Entities
 @inject AuthStateService Auth
-@inject InternKnowledgePortal.Data.AppDbContext Db
+@inject IDbContextFactory<InternKnowledgePortal.Data.AppDbContext> DbFactory
 @inject NavigationManager Nav
 
 <PageTitle>Documents — Knowledge Portal</PageTitle>
@@ -79,7 +80,12 @@
     <div class="card mb-lg">
         <div class="flex justify-between items-center mb-md">
             <h3 class="headline-sm">@viewingDocTitle</h3>
-            <button class="btn btn-secondary btn-sm" @onclick="CloseViewer">Close</button>
+            <div class="flex gap-sm">
+                <a href="/api/documents/@viewingDocId/download" class="btn btn-secondary btn-sm" download="@viewingDocTitle">
+                    Download PDF
+                </a>
+                <button class="btn btn-secondary btn-sm" @onclick="CloseViewer">Close</button>
+            </div>
         </div>
         <div class="pdf-viewer">
             <iframe src="/api/documents/@viewingDocId/file" title="@viewingDocTitle"></iframe>
@@ -181,6 +187,9 @@ else
                                 <button class="btn btn-secondary btn-sm" @onclick="() => ViewDocument(doc.Id, doc.Title)">
                                     View PDF
                                 </button>
+                                <a href="/api/documents/@doc.Id/download" class="btn btn-secondary btn-sm" download="@doc.Title">
+                                    Download
+                                </a>
                                 @if (Auth.IsAdmin)
                                 {
                                     <button class="btn btn-danger btn-sm" @onclick="() => DeleteDocument(doc.Id)">Delete</button>
@@ -195,6 +204,8 @@ else
 }
 
 @code {
+    [Parameter] public Guid? AutoViewId { get; set; }
+
     private List<DocumentResponse> documents = new();
     private bool showUpload;
     private string uploadTitle = "";
@@ -226,13 +237,28 @@ else
             return;
         }
 
-        availableCategories = await Db.Categories.OrderBy(c => c.Name).ToListAsync();
-        availableTags = await Db.Tags.OrderBy(t => t.Name).ToListAsync();
+        using var db = DbFactory.CreateDbContext();
+        availableCategories = await db.Categories.OrderBy(c => c.Name).ToListAsync();
+        availableTags = await db.Tags.OrderBy(t => t.Name).ToListAsync();
         
         categoriesList = availableCategories.Select(c => c.Name).ToList();
         tagsList = availableTags.Select(t => t.Name).ToList();
 
         await LoadDocuments();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (AutoViewId.HasValue)
+        {
+            using var db = DbFactory.CreateDbContext();
+            var doc = await db.Documents.FindAsync(AutoViewId.Value);
+            if (doc != null)
+            {
+                viewingDocId = doc.Id;
+                viewingDocTitle = doc.Title;
+            }
+        }
     }
 
     private async Task ApplyFilters()
@@ -242,7 +268,8 @@ else
 
     private async Task LoadDocuments()
     {
-        IQueryable<DocumentEntity> query = Db.Documents
+        using var db = DbFactory.CreateDbContext();
+        IQueryable<DocumentEntity> query = db.Documents
             .Include(d => d.Uploader)
             .Include(d => d.DocumentCategories).ThenInclude(dc => dc.Category)
             .Include(d => d.DocumentTags).ThenInclude(dt => dt.Tag)
@@ -341,6 +368,7 @@ else
             using var ms = new MemoryStream();
             await selectedFile.OpenReadStream(20 * 1024 * 1024).CopyToAsync(ms);
 
+            using var db = DbFactory.CreateDbContext();
             var doc = new DocumentEntity
             {
                 Id = Guid.NewGuid(),
@@ -352,14 +380,14 @@ else
                 UploaderId = Auth.UserId
             };
 
-            Db.Documents.Add(doc);
+            db.Documents.Add(doc);
 
             if (!string.IsNullOrWhiteSpace(uploadCategory))
             {
-                var cat = await Db.Categories.FirstOrDefaultAsync(c => c.Name.ToLower() == uploadCategory.ToLower());
+                var cat = await db.Categories.FirstOrDefaultAsync(c => c.Name.ToLower() == uploadCategory.ToLower());
                 if (cat != null)
                 {
-                    Db.DocumentsCategoriesRelations.Add(new DocumentCategoryEntity
+                    db.DocumentsCategoriesRelations.Add(new DocumentCategoryEntity
                     {
                         Id = Guid.NewGuid(),
                         Document = doc,
@@ -370,10 +398,10 @@ else
 
             foreach (var tagName in uploadTags)
             {
-                var tag = await Db.Tags.FirstOrDefaultAsync(t => t.Name.ToLower() == tagName.ToLower());
+                var tag = await db.Tags.FirstOrDefaultAsync(t => t.Name.ToLower() == tagName.ToLower());
                 if (tag != null)
                 {
-                    Db.DocumentsTagsRelations.Add(new DocumentTagEntity
+                    db.DocumentsTagsRelations.Add(new DocumentTagEntity
                     {
                         Id = Guid.NewGuid(),
                         Document = doc,
@@ -382,7 +410,7 @@ else
                 }
             }
 
-            await Db.SaveChangesAsync();
+            await db.SaveChangesAsync();
 
             uploadSuccess = $"'{doc.Title}' uploaded successfully.";
             selectedFile = null;
@@ -410,15 +438,20 @@ else
     private void CloseViewer()
     {
         viewingDocId = null;
+        if (AutoViewId.HasValue)
+        {
+            Nav.NavigateTo("/documents");
+        }
     }
 
     private async Task DeleteDocument(Guid id)
     {
-        var doc = await Db.Documents.FindAsync(id);
+        using var db = DbFactory.CreateDbContext();
+        var doc = await db.Documents.FindAsync(id);
         if (doc != null)
         {
-            Db.Documents.Remove(doc);
-            await Db.SaveChangesAsync();
+            db.Documents.Remove(doc);
+            await db.SaveChangesAsync();
             if (viewingDocId == id) viewingDocId = null;
             await LoadDocuments();
         }
@@ -426,7 +459,8 @@ else
 
     private async Task ToggleFavorite(DocumentResponse docResp)
     {
-        var fav = await Db.UsersDocumentsRelations
+        using var db = DbFactory.CreateDbContext();
+        var fav = await db.UsersDocumentsRelations
             .FirstOrDefaultAsync(ud => ud.IdUser == Auth.UserId && ud.IdDocument == docResp.Id);
 
         if (fav == null)
@@ -438,7 +472,7 @@ else
                 IdDocument = docResp.Id,
                 IsFavorite = true
             };
-            Db.UsersDocumentsRelations.Add(fav);
+            db.UsersDocumentsRelations.Add(fav);
             docResp.IsFavorite = true;
         }
         else
@@ -447,7 +481,7 @@ else
             docResp.IsFavorite = fav.IsFavorite;
         }
 
-        await Db.SaveChangesAsync();
+        await db.SaveChangesAsync();
         await LoadDocuments(); // Refresh to reflect favorite filters immediately
     }
 

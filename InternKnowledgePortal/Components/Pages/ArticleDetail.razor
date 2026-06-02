@@ -2,7 +2,7 @@
 @using Microsoft.EntityFrameworkCore
 @using InternKnowledgePortal.Entities
 @inject AuthStateService Auth
-@inject InternKnowledgePortal.Data.AppDbContext Db
+@inject IDbContextFactory<InternKnowledgePortal.Data.AppDbContext> DbFactory
 @inject NavigationManager Nav
 
 <PageTitle>@(article?.Title ?? "Article") — Knowledge Portal</PageTitle>
@@ -68,6 +68,29 @@ else
             @((MarkupString)article.Content)
         </div>
 
+        <!-- Related Documents -->
+        @if (relatedDocuments != null && relatedDocuments.Any())
+        {
+            <div class="card mt-lg" style="margin-top: 32px; padding: 20px; background: var(--surface-container-lowest); border-radius: var(--radius-md);">
+                <h3 class="headline-sm mb-sm" style="margin-bottom: 12px; font-size: 16px; font-weight: 600;">Related Documents</h3>
+                <div style="display: flex; flex-direction: column; gap: 8px;">
+                    @foreach (var doc in relatedDocuments)
+                    {
+                        <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border: 1px solid var(--outline-variant); border-radius: var(--radius); background: var(--surface-container-low); gap: 16px;">
+                            <div style="flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px;">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--primary-container); flex-shrink: 0;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                                <span style="font-weight: 500; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;">@doc.Title</span>
+                            </div>
+                            <div style="display: flex; gap: 8px; flex-shrink: 0;">
+                                <a href="/documents/@doc.Id" class="btn btn-secondary btn-sm" style="padding: 4px 10px; font-size: 12px;">View</a>
+                                <a href="/api/documents/@doc.Id/download" class="btn btn-secondary btn-sm" style="padding: 4px 10px; font-size: 12px;">Download</a>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+
         @if (Auth.IsAdmin || (Auth.CanWrite && article.AuthorId == Auth.UserId))
         {
             <div class="flex gap-sm mt-lg">
@@ -85,6 +108,7 @@ else
     [Parameter] public Guid Id { get; set; }
 
     private ArticleResponse? article;
+    private List<DocumentResponse> relatedDocuments = new();
 
     protected override async Task OnInitializedAsync()
     {
@@ -99,7 +123,8 @@ else
 
     private async Task LoadArticle()
     {
-        var entity = await Db.Articles
+        using var db = DbFactory.CreateDbContext();
+        var entity = await db.Articles
             .Include(a => a.Author)
             .Include(a => a.ArticleCategories).ThenInclude(ac => ac.Category)
             .Include(a => a.ArticleTags).ThenInclude(at => at.Tag)
@@ -117,10 +142,49 @@ else
                 LastUpdated = entity.LastUpdated,
                 AuthorAlias = entity.Author.Alias,
                 AuthorId = entity.AuthorId,
-                IsFavorite = await Db.UsersArticlesRelations.AnyAsync(ua => ua.IdUser == Auth.UserId && ua.IdArticle == Id && ua.IsFavorite),
+                IsFavorite = await db.UsersArticlesRelations.AnyAsync(ua => ua.IdUser == Auth.UserId && ua.IdArticle == Id && ua.IsFavorite),
                 Categories = entity.ArticleCategories.Select(ac => ac.Category.Name).ToList(),
                 Tags = entity.ArticleTags.Select(at => at.Tag.Name).ToList()
             };
+
+            // Extract document Guids from content body
+            var contentGuids = new List<Guid>();
+            if (!string.IsNullOrEmpty(article.Content))
+            {
+                var matches = System.Text.RegularExpressions.Regex.Matches(article.Content, @"[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}");
+                foreach (System.Text.RegularExpressions.Match match in matches)
+                {
+                    if (Guid.TryParse(match.Value, out var matchedGuid) && !contentGuids.Contains(matchedGuid))
+                    {
+                        contentGuids.Add(matchedGuid);
+                    }
+                }
+            }
+
+            var categories = article.Categories;
+            var tags = article.Tags;
+
+            // Load documents that share tags/categories or are explicitly linked in the body
+            var relatedEntities = await db.Documents
+                .Include(d => d.DocumentCategories).ThenInclude(dc => dc.Category)
+                .Include(d => d.DocumentTags).ThenInclude(dt => dt.Tag)
+                .Where(d => contentGuids.Contains(d.Id) || 
+                            d.DocumentCategories.Any(dc => categories.Contains(dc.Category.Name)) ||
+                            d.DocumentTags.Any(dt => tags.Contains(dt.Tag.Name)))
+                .OrderByDescending(d => d.UploadDate)
+                .Take(5)
+                .ToListAsync();
+
+            relatedDocuments = relatedEntities.Select(d => new DocumentResponse
+            {
+                Id = d.Id,
+                Title = d.Title,
+                ContentType = d.ContentType,
+                FileSizeBytes = d.FileSizeBytes,
+                UploadDate = d.UploadDate,
+                Categories = d.DocumentCategories.Select(dc => dc.Category.Name).ToList(),
+                Tags = d.DocumentTags.Select(dt => dt.Tag.Name).ToList()
+            }).ToList();
         }
     }
 
@@ -128,7 +192,8 @@ else
     {
         if (article == null) return;
 
-        var fav = await Db.UsersArticlesRelations
+        using var db = DbFactory.CreateDbContext();
+        var fav = await db.UsersArticlesRelations
             .FirstOrDefaultAsync(ua => ua.IdUser == Auth.UserId && ua.IdArticle == article.Id);
 
         if (fav == null)
@@ -140,7 +205,7 @@ else
                 IdArticle = article.Id,
                 IsFavorite = true
             };
-            Db.UsersArticlesRelations.Add(fav);
+            db.UsersArticlesRelations.Add(fav);
             article.IsFavorite = true;
         }
         else
@@ -149,16 +214,17 @@ else
             article.IsFavorite = fav.IsFavorite;
         }
 
-        await Db.SaveChangesAsync();
+        await db.SaveChangesAsync();
     }
 
     private async Task DeleteArticle()
     {
-        var entity = await Db.Articles.FirstOrDefaultAsync(a => a.Id == Id);
+        using var db = DbFactory.CreateDbContext();
+        var entity = await db.Articles.FirstOrDefaultAsync(a => a.Id == Id);
         if (entity != null)
         {
-            Db.Articles.Remove(entity);
-            await Db.SaveChangesAsync();
+            db.Articles.Remove(entity);
+            await db.SaveChangesAsync();
         }
         Nav.NavigateTo("/");
     }

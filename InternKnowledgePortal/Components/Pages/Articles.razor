@@ -2,7 +2,7 @@
 @using Microsoft.EntityFrameworkCore
 @using InternKnowledgePortal.Entities
 @inject AuthStateService Auth
-@inject InternKnowledgePortal.Data.AppDbContext Db
+@inject IDbContextFactory<InternKnowledgePortal.Data.AppDbContext> DbFactory
 @inject NavigationManager Nav
 
 <PageTitle>Articles — Knowledge Portal</PageTitle>
@@ -73,29 +73,27 @@ else
     <div class="articles-grid">
         @foreach (var article in articles)
         {
-            <div class="card card-clickable article-card" style="position: relative; display: flex; flex-direction: column; cursor: default;">
-                <a href="/articles/@article.Id" style="text-decoration: none; color: inherit; flex-grow: 1;">
-                    <div class="card-meta">
-                        <span class="user-avatar" style="width:24px;height:24px;font-size:10px;">@article.AuthorAlias[0..1].ToUpper()</span>
-                        <span>@article.AuthorAlias</span>
-                        <span>•</span>
-                        <span>@article.CreatedAt.ToString("MMM d, yyyy")</span>
-                    </div>
-                    <div class="flex justify-between items-start" style="margin-top: 8px;">
-                        <div class="card-title" style="margin: 0; flex: 1;">@article.Title</div>
-                        <button class="btn btn-ghost" @onclick="() => ToggleFavorite(article)" @onclick:stopPropagation="true" style="padding: 4px; border: none; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center; margin-left: 8px;" title="Toggle Favorite">
-                            @if (article.IsFavorite)
-                            {
-                                <svg width="22" height="22" viewBox="0 0 24 24" fill="#ffb703" stroke="#ffb703" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                            }
-                            else
-                            {
-                                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#8d99ae" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                            }
-                        </button>
-                    </div>
-                    <div class="card-excerpt" style="margin-top: 8px;">@StripHtml(article.Content)</div>
-                </a>
+            <div class="card card-clickable article-card" style="position: relative; display: flex; flex-direction: column; cursor: pointer;" @onclick="() => NavigateToArticle(article.Id)">
+                <div class="card-meta">
+                    <span class="user-avatar" style="width:24px;height:24px;font-size:10px;">@article.AuthorAlias[0..1].ToUpper()</span>
+                    <span>@article.AuthorAlias</span>
+                    <span>•</span>
+                    <span>@article.CreatedAt.ToString("MMM d, yyyy")</span>
+                </div>
+                <div class="flex justify-between items-start" style="margin-top: 8px;">
+                    <div class="card-title" style="margin: 0; flex: 1;">@article.Title</div>
+                    <button class="btn btn-ghost" @onclick="() => ToggleFavorite(article)" @onclick:stopPropagation="true" style="padding: 4px; border: none; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center; margin-left: 8px; position: relative; z-index: 2;" title="Toggle Favorite">
+                        @if (article.IsFavorite)
+                        {
+                            <svg width="22" height="22" viewBox="0 0 24 24" fill="#ffb703" stroke="#ffb703" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                        }
+                        else
+                        {
+                            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#8d99ae" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                        }
+                    </button>
+                </div>
+                <div class="card-excerpt" style="margin-top: 8px;">@StripHtml(article.Content)</div>
                 
                 @if (article.Categories.Any() || article.Tags.Any())
                 {
@@ -134,8 +132,9 @@ else
     {
         if (Auth.IsAuthenticated)
         {
-            categoriesList = await Db.Categories.Select(c => c.Name).OrderBy(n => n).ToListAsync();
-            tagsList = await Db.Tags.Select(t => t.Name).OrderBy(n => n).ToListAsync();
+            using var db = DbFactory.CreateDbContext();
+            categoriesList = await db.Categories.Select(c => c.Name).OrderBy(n => n).ToListAsync();
+            tagsList = await db.Tags.Select(t => t.Name).OrderBy(n => n).ToListAsync();
             await LoadArticles();
         }
     }
@@ -155,7 +154,8 @@ else
 
     private async Task LoadArticles()
     {
-        IQueryable<ArticleEntity> query = Db.Articles
+        using var db = DbFactory.CreateDbContext();
+        IQueryable<ArticleEntity> query = db.Articles
             .Include(a => a.Author)
             .Include(a => a.ArticleCategories).ThenInclude(ac => ac.Category)
             .Include(a => a.ArticleTags).ThenInclude(at => at.Tag)
@@ -203,7 +203,8 @@ else
 
     private async Task ToggleFavorite(ArticleResponse articleResp)
     {
-        var fav = await Db.UsersArticlesRelations
+        using var db = DbFactory.CreateDbContext();
+        var fav = await db.UsersArticlesRelations
             .FirstOrDefaultAsync(ua => ua.IdUser == Auth.UserId && ua.IdArticle == articleResp.Id);
 
         if (fav == null)
@@ -215,7 +216,7 @@ else
                 IdArticle = articleResp.Id,
                 IsFavorite = true
             };
-            Db.UsersArticlesRelations.Add(fav);
+            db.UsersArticlesRelations.Add(fav);
             articleResp.IsFavorite = true;
         }
         else
@@ -224,8 +225,13 @@ else
             articleResp.IsFavorite = fav.IsFavorite;
         }
 
-        await Db.SaveChangesAsync();
+        await db.SaveChangesAsync();
         await LoadArticles(); // Refresh list to respect "Favorites Only" filter immediately
+    }
+
+    private void NavigateToArticle(Guid articleId)
+    {
+        Nav.NavigateTo($"/articles/{articleId}");
     }
 
     private string StripHtml(string html)

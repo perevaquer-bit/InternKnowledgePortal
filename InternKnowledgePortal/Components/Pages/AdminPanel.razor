@@ -1,15 +1,30 @@
 @page "/admin"
 @using Microsoft.EntityFrameworkCore
 @inject AuthStateService Auth
-@inject InternKnowledgePortal.Data.AppDbContext Db
+@inject IDbContextFactory<InternKnowledgePortal.Data.AppDbContext> DbFactory
 @inject NavigationManager Nav
 
 <PageTitle>Admin Panel — Knowledge Portal</PageTitle>
 
-<div class="page-header">
+<div class="page-header flex justify-between items-center" style="flex-wrap: wrap; gap: 16px;">
     <div>
         <h1 class="headline-md">Admin Panel</h1>
         <p class="body-md text-muted mt-sm">Manage user roles and permissions</p>
+    </div>
+    <div class="flex gap-sm">
+        <a href="/admin/categories" class="btn btn-secondary flex items-center gap-sm">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+            </svg>
+            <span>Manage Categories</span>
+        </a>
+        <a href="/admin/tags" class="btn btn-secondary flex items-center gap-sm">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path>
+                <line x1="7" y1="7" x2="7.01" y2="7"></line>
+            </svg>
+            <span>Manage Tags</span>
+        </a>
     </div>
 </div>
 
@@ -84,7 +99,8 @@
 
     private async Task LoadUsers()
     {
-        users = await Db.Users
+        using var db = DbFactory.CreateDbContext();
+        users = await db.Users
             .OrderBy(u => u.CreatedAt)
             .Select(u => new UserResponse
             {
@@ -114,11 +130,12 @@
     {
         if (!pendingChanges.TryGetValue(userId, out var newRole)) return;
 
-        var entity = await Db.Users.FindAsync(userId);
+        using var db = DbFactory.CreateDbContext();
+        var entity = await db.Users.FindAsync(userId);
         if (entity != null && Enum.TryParse<InternKnowledgePortal.Entities.Enums.UserRoleEnum>(newRole, true, out var role))
         {
             entity.Role = role;
-            await Db.SaveChangesAsync();
+            await db.SaveChangesAsync();
             pendingChanges.Remove(userId);
             successMessage = $"Role for '{entity.Alias}' updated to {newRole}.";
             await LoadUsers();

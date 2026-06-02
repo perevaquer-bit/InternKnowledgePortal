@@ -3,7 +3,7 @@
 @using Microsoft.EntityFrameworkCore
 @using InternKnowledgePortal.Entities
 @inject AuthStateService Auth
-@inject InternKnowledgePortal.Data.AppDbContext Db
+@inject IDbContextFactory<InternKnowledgePortal.Data.AppDbContext> DbFactory
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 
@@ -87,12 +87,13 @@
             return;
         }
 
-        availableCategories = await Db.Categories.OrderBy(c => c.Name).ToListAsync();
-        availableTags = await Db.Tags.OrderBy(t => t.Name).ToListAsync();
+        using var db = DbFactory.CreateDbContext();
+        availableCategories = await db.Categories.OrderBy(c => c.Name).ToListAsync();
+        availableTags = await db.Tags.OrderBy(t => t.Name).ToListAsync();
 
         if (isEdit)
         {
-            var article = await Db.Articles
+            var article = await db.Articles
                 .Include(a => a.ArticleCategories).ThenInclude(ac => ac.Category)
                 .Include(a => a.ArticleTags).ThenInclude(at => at.Tag)
                 .FirstOrDefaultAsync(a => a.Id == Id);
@@ -114,7 +115,8 @@
 
             if (isEdit)
             {
-                var article = await Db.Articles.FirstOrDefaultAsync(a => a.Id == Id);
+                using var db = DbFactory.CreateDbContext();
+                var article = await db.Articles.FirstOrDefaultAsync(a => a.Id == Id);
                 if (article != null)
                 {
                     await JS.InvokeVoidAsync("quillInterop.setContent", "quill-editor", article.Content);
@@ -158,9 +160,11 @@
             return;
         }
 
+        using var db = DbFactory.CreateDbContext();
+
         if (isEdit)
         {
-            var article = await Db.Articles
+            var article = await db.Articles
                 .Include(a => a.ArticleCategories)
                 .Include(a => a.ArticleTags)
                 .FirstOrDefaultAsync(a => a.Id == Id);
@@ -172,13 +176,13 @@
                 article.LastUpdated = DateTime.UtcNow;
 
                 // Update Categories
-                Db.ArticlesCategoriesRelations.RemoveRange(article.ArticleCategories);
+                db.ArticlesCategoriesRelations.RemoveRange(article.ArticleCategories);
                 if (!string.IsNullOrWhiteSpace(selectedCategory))
                 {
-                    var cat = await Db.Categories.FirstOrDefaultAsync(c => c.Name.ToLower() == selectedCategory.ToLower());
+                    var cat = await db.Categories.FirstOrDefaultAsync(c => c.Name.ToLower() == selectedCategory.ToLower());
                     if (cat != null)
                     {
-                        Db.ArticlesCategoriesRelations.Add(new ArticleCategoryEntity
+                        db.ArticlesCategoriesRelations.Add(new ArticleCategoryEntity
                         {
                             Id = Guid.NewGuid(),
                             Article = article,
@@ -188,13 +192,13 @@
                 }
 
                 // Update Tags
-                Db.ArticlesTagsRelations.RemoveRange(article.ArticleTags);
+                db.ArticlesTagsRelations.RemoveRange(article.ArticleTags);
                 foreach (var tagName in selectedTags)
                 {
-                    var tag = await Db.Tags.FirstOrDefaultAsync(t => t.Name.ToLower() == tagName.ToLower());
+                    var tag = await db.Tags.FirstOrDefaultAsync(t => t.Name.ToLower() == tagName.ToLower());
                     if (tag != null)
                     {
-                        Db.ArticlesTagsRelations.Add(new ArticleTagEntity
+                        db.ArticlesTagsRelations.Add(new ArticleTagEntity
                         {
                             Id = Guid.NewGuid(),
                             Article = article,
@@ -203,7 +207,7 @@
                     }
                 }
 
-                await Db.SaveChangesAsync();
+                await db.SaveChangesAsync();
             }
             Nav.NavigateTo($"/articles/{Id}");
         }
@@ -219,14 +223,14 @@
                 AuthorId = Auth.UserId
             };
 
-            Db.Articles.Add(article);
+            db.Articles.Add(article);
 
             if (!string.IsNullOrWhiteSpace(selectedCategory))
             {
-                var cat = await Db.Categories.FirstOrDefaultAsync(c => c.Name.ToLower() == selectedCategory.ToLower());
+                var cat = await db.Categories.FirstOrDefaultAsync(c => c.Name.ToLower() == selectedCategory.ToLower());
                 if (cat != null)
                 {
-                    Db.ArticlesCategoriesRelations.Add(new ArticleCategoryEntity
+                    db.ArticlesCategoriesRelations.Add(new ArticleCategoryEntity
                     {
                         Id = Guid.NewGuid(),
                         Article = article,
@@ -237,10 +241,10 @@
 
             foreach (var tagName in selectedTags)
             {
-                var tag = await Db.Tags.FirstOrDefaultAsync(t => t.Name.ToLower() == tagName.ToLower());
+                var tag = await db.Tags.FirstOrDefaultAsync(t => t.Name.ToLower() == tagName.ToLower());
                 if (tag != null)
                 {
-                    Db.ArticlesTagsRelations.Add(new ArticleTagEntity
+                    db.ArticlesTagsRelations.Add(new ArticleTagEntity
                     {
                         Id = Guid.NewGuid(),
                         Article = article,
@@ -249,7 +253,7 @@
                 }
             }
 
-            await Db.SaveChangesAsync();
+            await db.SaveChangesAsync();
             Nav.NavigateTo($"/articles/{article.Id}");
         }
     }

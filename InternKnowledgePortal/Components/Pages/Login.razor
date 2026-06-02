@@ -1,7 +1,7 @@
 @page "/login"
 @using Microsoft.EntityFrameworkCore
 @inject AuthStateService Auth
-@inject InternKnowledgePortal.Data.AppDbContext Db
+@inject IDbContextFactory<InternKnowledgePortal.Data.AppDbContext> DbFactory
 @inject JwtService Jwt
 @inject NavigationManager Nav
 
@@ -10,8 +10,8 @@
 <div class="auth-container">
     <div class="auth-card">
         <div class="auth-header">
-            <div class="auth-logo">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>
+            <div class="auth-logo" style="background: transparent; width: 80px; height: 80px; margin-bottom: 24px;">
+                <img src="LogoInternKnowledgePortal.png" alt="Logo" style="width: 80px; height: 80px; object-fit: contain;" />
             </div>
             <h1>Welcome back</h1>
             <p>Sign in to your Knowledge Portal account</p>
@@ -62,7 +62,8 @@
         isLoading = true;
         errorMessage = null;
 
-        var user = await Db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == model.Email.ToLower());
+        using var db = DbFactory.CreateDbContext();
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == model.Email.ToLower());
         if (user == null || !BCrypt.Net.BCrypt.Verify(model.Password, user.PasswordHash))
         {
             errorMessage = "Invalid email or password.";

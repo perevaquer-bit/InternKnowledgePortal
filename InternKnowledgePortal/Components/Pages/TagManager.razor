@@ -1,0 +1,240 @@
+@page "/admin/tags"
+@using Microsoft.EntityFrameworkCore
+@using System.ComponentModel.DataAnnotations
+@using InternKnowledgePortal.Entities
+@inject AuthStateService Auth
+@inject IDbContextFactory<InternKnowledgePortal.Data.AppDbContext> DbFactory
+@inject NavigationManager Nav
+
+<PageTitle>Manage Tags — Knowledge Portal</PageTitle>
+
+<div class="page-header flex justify-between items-center" style="margin-bottom: 24px;">
+    <div>
+        <h1 class="headline-md">Manage Tags</h1>
+        <p class="body-md text-muted mt-sm">Add or remove tags for articles and documents</p>
+    </div>
+    <div>
+        <a href="/admin" class="btn btn-secondary flex items-center gap-sm">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="19" y1="12" x2="5" y2="12"></line>
+                <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+            <span>Back to Admin Panel</span>
+        </a>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(successMessage))
+{
+    <div class="alert alert-success mb-md">@successMessage</div>
+}
+
+@if (!string.IsNullOrEmpty(errorMessage))
+{
+    <div class="alert alert-error mb-md">@errorMessage</div>
+}
+
+<div class="flex gap-md" style="align-items: flex-start; flex-wrap: wrap;">
+    <!-- Add Tag Form -->
+    <div class="card" style="flex: 1; min-width: 300px; padding: 24px;">
+        <h2 class="headline-sm mb-md">Add New Tag</h2>
+        <EditForm Model="model" OnValidSubmit="AddTag" FormName="add-tag">
+            <DataAnnotationsValidator />
+            <div class="form-group">
+                <label class="form-label" for="tagName">Tag Name</label>
+                <InputText id="tagName" class="form-input" @bind-Value="model.Name" placeholder="e.g. Blazor" />
+                <ValidationMessage For="@(() => model.Name)" class="form-error" />
+            </div>
+            <button type="submit" class="btn btn-primary w-full" style="margin-top: 16px;" disabled="@isLoading">
+                @if (isLoading)
+                {
+                    <span class="spinner" style="width:16px;height:16px;border-width:2px;margin:0;"></span>
+                }
+                else
+                {
+                    <span>Add Tag</span>
+                }
+            </button>
+        </EditForm>
+    </div>
+
+    <!-- Tag List Table -->
+    <div class="card" style="flex: 2; min-width: 400px; padding: 24px;">
+        <h2 class="headline-sm mb-md">Existing Tags</h2>
+        <div class="table-container">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Name</th>
+                        <th>Articles</th>
+                        <th>Documents</th>
+                        <th style="width: 100px; text-align: center;">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (tags.Count == 0)
+                    {
+                        <tr>
+                            <td colspan="4" class="text-center text-muted py-md">No tags found.</td>
+                        </tr>
+                    }
+                    else
+                    {
+                        @foreach (var tag in tags)
+                        {
+                            <tr>
+                                <td>
+                                    <strong>@tag.Name</strong>
+                                </td>
+                                <td>
+                                    <span class="badge badge-contributor">@tag.ArticleCount</span>
+                                </td>
+                                <td>
+                                    <span class="badge badge-reader">@tag.DocumentCount</span>
+                                </td>
+                                <td style="text-align: center;">
+                                    <button class="btn btn-danger btn-sm" @onclick="() => DeleteTag(tag.Id)">
+                                        Delete
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+@code {
+    private List<TagViewModel> tags = new();
+    private TagModel model = new();
+    private string? successMessage;
+    private string? errorMessage;
+    private bool isLoading;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Auth.IsAuthenticated || !Auth.IsAdmin)
+        {
+            Nav.NavigateTo("/login");
+            return;
+        }
+        await LoadTags();
+    }
+
+    private async Task LoadTags()
+    {
+        using var db = DbFactory.CreateDbContext();
+        tags = await db.Tags
+            .Select(t => new TagViewModel
+            {
+                Id = t.Id,
+                Name = t.Name,
+                ArticleCount = db.ArticlesTagsRelations.Count(atr => atr.IdTag == t.Id),
+                DocumentCount = db.DocumentsTagsRelations.Count(dtr => dtr.IdTag == t.Id)
+            })
+            .OrderBy(t => t.Name)
+            .ToListAsync();
+    }
+
+    private async Task AddTag()
+    {
+        isLoading = true;
+        successMessage = null;
+        errorMessage = null;
+
+        var nameTrimmed = model.Name.Trim();
+        if (string.IsNullOrWhiteSpace(nameTrimmed))
+        {
+            errorMessage = "Tag name cannot be empty.";
+            isLoading = false;
+            return;
+        }
+
+        try
+        {
+            using var db = DbFactory.CreateDbContext();
+            var exists = await db.Tags.AnyAsync(t => t.Name.ToLower() == nameTrimmed.ToLower());
+            if (exists)
+            {
+                errorMessage = "A tag with this name already exists.";
+                isLoading = false;
+                return;
+            }
+
+            var tag = new TagEntity
+            {
+                Id = Guid.NewGuid(),
+                Name = nameTrimmed
+            };
+
+            db.Tags.Add(tag);
+            await db.SaveChangesAsync();
+
+            successMessage = $"Tag '{nameTrimmed}' has been added successfully.";
+            model = new TagModel(); // Reset form
+            await LoadTags();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Error adding tag: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task DeleteTag(Guid tagId)
+    {
+        successMessage = null;
+        errorMessage = null;
+
+        try
+        {
+            using var db = DbFactory.CreateDbContext();
+            var tag = await db.Tags.FindAsync(tagId);
+            if (tag == null)
+            {
+                errorMessage = "Tag not found.";
+                return;
+            }
+
+            // Check if tag is in use
+            var isUsed = await db.ArticlesTagsRelations.AnyAsync(atr => atr.IdTag == tagId)
+                || await db.DocumentsTagsRelations.AnyAsync(dtr => dtr.IdTag == tagId);
+
+            if (isUsed)
+            {
+                errorMessage = $"Tag '{tag.Name}' cannot be deleted because it is currently associated with one or more articles or documents.";
+                return;
+            }
+
+            db.Tags.Remove(tag);
+            await db.SaveChangesAsync();
+
+            successMessage = $"Tag '{tag.Name}' has been deleted successfully.";
+            await LoadTags();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Error deleting tag: {ex.Message}";
+        }
+    }
+
+    public class TagModel
+    {
+        [Required(ErrorMessage = "Tag name is required.")]
+        [StringLength(50, ErrorMessage = "Tag name cannot exceed 50 characters.")]
+        public string Name { get; set; } = string.Empty;
+    }
+
+    public class TagViewModel
+    {
+        public Guid Id { get; set; }
+        public string Name { get; set; } = string.Empty;
+        public int ArticleCount { get; set; }
+        public int DocumentCount { get; set; }
+    }
+}
