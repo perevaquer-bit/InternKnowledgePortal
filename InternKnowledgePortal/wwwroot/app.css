@@ -1215,3 +1215,128 @@ body {
 ::-webkit-scrollbar-thumb:hover {
     background: var(--outline);
 }
+
+/* --- Document Selector Modal --- */
+.modal-backdrop {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(9, 30, 66, 0.45);
+    backdrop-filter: blur(4px);
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-md);
+}
+
+.modal-container {
+    background: var(--surface-container-lowest);
+    border: 1px solid var(--outline-variant);
+    border-radius: var(--radius-lg);
+    width: 100%;
+    max-width: 600px;
+    box-shadow: var(--shadow-lg);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    max-height: 85vh;
+    animation: modalFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes modalFadeIn {
+    from {
+        opacity: 0;
+        transform: scale(0.95) translateY(10px);
+    }
+    to {
+        opacity: 1;
+        transform: scale(1) translateY(0);
+    }
+}
+
+.modal-header {
+    padding: var(--space-md) var(--space-lg);
+    border-bottom: 1px solid var(--outline-variant);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--surface-container-low);
+}
+
+.modal-header h3 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--on-surface);
+}
+
+.modal-close-btn {
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    color: var(--on-surface-variant);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-xs);
+    border-radius: var(--radius);
+    transition: background 0.15s ease;
+}
+
+.modal-close-btn:hover {
+    background: var(--surface-container-high);
+    color: var(--on-surface);
+}
+
+.modal-body {
+    padding: var(--space-lg);
+    overflow-y: auto;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-md);
+}
+
+.modal-document-list {
+    border: 1px solid var(--outline-variant);
+    border-radius: var(--radius);
+    max-height: 250px;
+    overflow-y: auto;
+    background: var(--surface-container-lowest);
+}
+
+.modal-document-item {
+    padding: 10px var(--space-md);
+    border-bottom: 1px solid var(--surface-container);
+    cursor: pointer;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    transition: background 0.15s ease;
+}
+
+.modal-document-item:last-child {
+    border-bottom: none;
+}
+
+.modal-document-item:hover {
+    background: rgba(0, 82, 204, 0.04);
+}
+
+.modal-document-item.selected {
+    background: rgba(0, 82, 204, 0.08);
+    border-left: 3px solid var(--primary-container);
+    padding-left: calc(var(--space-md) - 3px);
+}
+
+.modal-footer {
+    padding: var(--space-md) var(--space-lg);
+    border-top: 1px solid var(--outline-variant);
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-sm);
+    background: var(--surface-container-low);
+}
