@@ -10,15 +10,21 @@ document.addEventListener('click', function (e) {
     }
 }, true);
 
-// Override standard link formatting to support relative links
+// Override standard link formatting to support relative links and prepend protocol to protocol-less external links
 (function () {
     if (typeof Quill !== 'undefined') {
         const Link = Quill.import('formats/link');
         class CustomLink extends Link {
             static sanitize(url) {
+                if (!url) return url;
                 // If it starts with relative path indicators, return as-is
                 if (url.startsWith('/') || url.startsWith('#') || url.startsWith('./') || url.startsWith('../')) {
                     return url;
+                }
+                // If it doesn't have a protocol (like ://, mailto:, tel:), prepend http://
+                const hasProtocol = url.indexOf('://') > -1 || url.startsWith('mailto:') || url.startsWith('tel:');
+                if (!hasProtocol) {
+                    return 'http://' + url;
                 }
                 return super.sanitize(url);
             }
